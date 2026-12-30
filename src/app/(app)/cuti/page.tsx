@@ -12,6 +12,8 @@ import { PageBody, PageHeader } from '@/components/app/page-header';
 import { Segmented } from '@/components/app/segmented';
 import { StatusBadge, REQUEST_LABEL } from '@/components/app/status-badge';
 import { EmptyState } from '@/components/app/empty-state';
+import { BulkHeadCell, BulkRowCell, BulkSelect } from '@/components/app/bulk-select';
+import { DecisionBulkBar } from '@/components/app/bulk-decision';
 import { KeepParams, Pager, SortableHead, TableToolbar } from '@/components/app/pagination';
 import { qs } from '@/lib/list';
 import { requirePage } from '@/lib/guard';
@@ -60,13 +62,13 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
           <Alert variant="warning"><AlertTitle>Modul cuti dan izin dinonaktifkan</AlertTitle><AlertDescription>Pengajuan baru dan persetujuan tidak bisa dilakukan. Riwayat tetap bisa dilihat.</AlertDescription></Alert>
         )}
         <Segmented label="Tampilan" current={view} className="w-fit" items={views.map((v) => ({ ...v, href: `?lihat=${v.key}` }))} />
-        {view === 'kalender' ? <CalendarView actor={actor} month={month} today={today} /> : <ListView actor={actor} view={view as 'saya' | 'persetujuan' | 'semua'} sp={sp} tz={tz} year={Number(today.slice(0, 4))} />}
+        {view === 'kalender' ? <CalendarView actor={actor} month={month} today={today} /> : <ListView actor={actor} view={view as 'saya' | 'persetujuan' | 'semua'} sp={sp} tz={tz} year={Number(today.slice(0, 4))} canDecide={approver && !!s['modules.leave']} />}
       </PageBody>
     </>
   );
 }
 
-async function ListView({ actor, view, sp, tz, year }: { actor: Actor; view: 'saya' | 'persetujuan' | 'semua'; sp: SP; tz: string; year: number }) {
+async function ListView({ actor, view, sp, tz, year, canDecide }: { actor: Actor; view: 'saya' | 'persetujuan' | 'semua'; sp: SP; tz: string; year: number; canDecide: boolean }) {
   const status = view === 'persetujuan' ? 'ALL' : (['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED', 'ALL'].includes(sp.status ?? '') ? sp.status! : 'ALL');
   const showEmployee = view !== 'saya';
   const filters = { jenis: sp.jenis, q: showEmployee ? sp.q : undefined, dari: sp.dari, sampai: sp.sampai };
@@ -78,6 +80,9 @@ async function ListView({ actor, view, sp, tz, year }: { actor: Actor; view: 'sa
   const params = { lihat: view, status: view === 'persetujuan' ? undefined : status, ...filters, sort: sp.sort, dir: sp.dir, per: sp.per };
   const sortProps = { sort: data.sort, dir: data.dir, params };
   const filtered = Object.values(filters).some(Boolean);
+  // Keputusan massal hanya di antrean persetujuan, untuk pengajuan yang menunggu tahap Anda.
+  const bulk = view === 'persetujuan' && canDecide;
+  const pendingIds = data.rows.filter((r) => r.status === 'PENDING').map((r) => r.id);
   return (
     <>
       {balances.length > 0 && (
@@ -114,13 +119,15 @@ async function ListView({ actor, view, sp, tz, year }: { actor: Actor; view: 'sa
           <div className="flex gap-2"><Button type="submit">Terapkan</Button>{filtered && <Button asChild variant="outline"><Link href={qs({ lihat: view, status: params.status })}>Reset</Link></Button>}</div>
         </form>
       </CollapsibleFilters>
+      <BulkSelect pageIds={bulk ? pendingIds : []}>
       <div className="rounded-xl border bg-card">
         <TableToolbar {...sortProps} sorts={[{ value: 'diajukan', label: 'Waktu diajukan' }, { value: 'mulai', label: 'Tanggal mulai' }, ...(showEmployee ? [{ value: 'nama', label: 'Nama pegawai' }] : []), { value: 'lama', label: 'Lama' }, { value: 'status', label: 'Status' }]}>
           <span className="tabular-nums">{data.total.toLocaleString('id-ID')}</span> pengajuan{filtered ? ' sesuai filter' : ''}
         </TableToolbar>
         <Table className="table-stack">
           <TableHeader><TableRow>
-            {showEmployee && <SortableHead label="Pegawai" value="nama" {...sortProps} className="pl-4 lg:pl-6" />}
+            {bulk && <BulkHeadCell />}
+            {showEmployee && <SortableHead label="Pegawai" value="nama" {...sortProps} className={bulk ? 'pl-2 lg:pl-2' : 'pl-4 lg:pl-6'} />}
             <TableHead className={showEmployee ? '' : 'pl-4 lg:pl-6'}>Jenis</TableHead>
             <SortableHead label="Tanggal" value="mulai" {...sortProps} firstDir="desc" />
             <SortableHead label="Lama" value="lama" {...sortProps} firstDir="desc" />
@@ -130,15 +137,16 @@ async function ListView({ actor, view, sp, tz, year }: { actor: Actor; view: 'sa
           </TableRow></TableHeader>
           <TableBody>
             {data.rows.length === 0 && (
-              <TableRow><TableCell colSpan={7}>
+              <TableRow><TableCell colSpan={bulk ? 8 : 7}>
                 {filtered
                   ? <EmptyState title="Tidak ada pengajuan yang cocok" description="Ubah filter atau rentang tanggal." actions={[{ href: qs({ lihat: view, status: params.status }), label: 'Hapus filter' }]} />
                   : <EmptyState title={view === 'persetujuan' ? 'Tidak ada pengajuan yang menunggu Anda' : 'Belum ada pengajuan'} description={view === 'saya' ? 'Pengajuan cuti, izin, atau sakit akan tampil di sini beserta status persetujuannya.' : 'Pengajuan pegawai di unit Anda akan muncul di sini.'} actions={view === 'saya' && can(actor, 'leave.request') ? [{ href: '/cuti/baru', label: 'Ajukan cuti/izin', primary: true }] : undefined} />}
               </TableCell></TableRow>
             )}
             {data.rows.map((r) => (
-              <TableRow key={r.id}>
-                {showEmployee && <TableCell className="stack-head pl-4 lg:pl-6"><span className="font-medium">{r.employee.fullName}</span><span className="block text-xs text-muted-foreground">{r.employee.unit?.name ?? ''}</span></TableCell>}
+              <TableRow key={r.id} className="relative">
+                {bulk && (r.status === 'PENDING' ? <BulkRowCell id={r.id} name={`${r.employee.fullName}, ${r.leaveType.name}`} /> : <TableCell className="w-10 pl-4 lg:pl-6 max-md:hidden" />)}
+                {showEmployee && <TableCell className={bulk ? 'stack-head pl-2 lg:pl-2' : 'stack-head pl-4 lg:pl-6'}><span className="font-medium">{r.employee.fullName}</span><span className="block text-xs text-muted-foreground">{r.employee.unit?.name ?? ''}</span></TableCell>}
                 <TableCell data-label="Jenis" className={showEmployee ? '' : 'stack-head pl-4 lg:pl-6'}><Link className="font-medium text-primary hover:underline" href={`/cuti/${r.id}`}>{r.leaveType.name}</Link></TableCell>
                 <TableCell data-label="Tanggal" className="tabular">{fmtTglPendek(fromDbDate(r.startDate))}{r.endDate.getTime() !== r.startDate.getTime() && ` sampai ${fmtTglPendek(fromDbDate(r.endDate))}`}</TableCell>
                 <TableCell data-label="Lama" className="tabular">{r.days} hari</TableCell>
@@ -150,7 +158,9 @@ async function ListView({ actor, view, sp, tz, year }: { actor: Actor; view: 'sa
           </TableBody>
         </Table>
         <Pager total={data.total} page={data.page} pageSize={data.pageSize} params={params} />
+        {bulk && <DecisionBulkBar url="/api/v1/leave/bulk" noun="pengajuan" approveNote="Tiap pengajuan disetujui pada tahap yang sedang menunggu Anda. Pengajuan tahap terakhir langsung memperbarui rekap absensi pada tanggalnya; tahap pertama diteruskan ke admin kepegawaian." />}
       </div>
+      </BulkSelect>
     </>
   );
 }

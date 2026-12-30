@@ -10,6 +10,8 @@ import { PageBody, PageHeader } from '@/components/app/page-header';
 import { StatusBadge, REQUEST_LABEL } from '@/components/app/status-badge';
 import { EmptyState } from '@/components/app/empty-state';
 import { Segmented } from '@/components/app/segmented';
+import { BulkHeadCell, BulkRowCell, BulkSelect } from '@/components/app/bulk-select';
+import { DecisionBulkBar } from '@/components/app/bulk-decision';
 import { KeepParams, Pager, SortableHead, TableToolbar } from '@/components/app/pagination';
 import { qs } from '@/lib/list';
 import { requirePage } from '@/lib/guard';
@@ -35,6 +37,9 @@ export default async function CorrectionsPage({ searchParams }: { searchParams: 
   const link = (x: Record<string, string>) => qs({ ...params, page: undefined, ...x });
   const sortProps = { sort: data.sort, dir: data.dir, params };
   const filtered = Object.values(filters).some(Boolean);
+  // Pilihan massal hanya di tampilan tinjau, dan hanya untuk pengajuan yang masih menunggu.
+  const bulk = view === 'tinjau';
+  const pendingIds = data.rows.filter((c) => c.status === 'PENDING').map((c) => c.id);
   return (
     <>
       <PageHeader
@@ -68,25 +73,28 @@ export default async function CorrectionsPage({ searchParams }: { searchParams: 
             <div className="flex gap-2"><Button type="submit">Terapkan</Button>{filtered && <Button asChild variant="outline"><Link href={qs({ lihat: view, status })}>Reset</Link></Button>}</div>
           </form>
         </CollapsibleFilters>
+        <BulkSelect pageIds={bulk ? pendingIds : []}>
         <div className="rounded-xl border bg-card">
           <TableToolbar {...sortProps} sorts={[{ value: 'diajukan', label: 'Waktu diajukan' }, { value: 'tanggal', label: 'Tanggal absensi' }, ...(view === 'tinjau' ? [{ value: 'nama', label: 'Nama pegawai' }] : []), { value: 'status', label: 'Status' }]}>
             <span className="tabular-nums">{data.total.toLocaleString('id-ID')}</span> pengajuan{filtered ? ' sesuai filter' : ''}
           </TableToolbar>
           <Table className="table-stack">
             <TableHeader><TableRow>
-              {view === 'tinjau' && <SortableHead label="Pegawai" value="nama" {...sortProps} className="pl-4 lg:pl-6" />}
+              {bulk && <BulkHeadCell />}
+              {view === 'tinjau' && <SortableHead label="Pegawai" value="nama" {...sortProps} className="pl-2 lg:pl-2" />}
               <SortableHead label="Tanggal absensi" value="tanggal" {...sortProps} firstDir="desc" className={view === 'tinjau' ? '' : 'pl-4 lg:pl-6'} />
               <TableHead>Jenis</TableHead><TableHead>Usulan</TableHead>
               <SortableHead label="Diajukan" value="diajukan" {...sortProps} firstDir="desc" />
               <SortableHead label="Status" value="status" {...sortProps} className="pr-4 lg:pr-6" />
             </TableRow></TableHeader>
             <TableBody>
-              {data.rows.length === 0 && <TableRow><TableCell colSpan={6}>{filtered
+              {data.rows.length === 0 && <TableRow><TableCell colSpan={bulk ? 7 : 6}>{filtered
                 ? <EmptyState title="Tidak ada pengajuan yang cocok" description="Ubah filter atau rentang tanggal." actions={[{ href: qs({ lihat: view, status }), label: 'Hapus filter' }]} />
                 : <EmptyState title={view === 'tinjau' ? 'Tidak ada koreksi untuk ditinjau' : 'Belum ada pengajuan koreksi'} description={view === 'saya' ? `Ajukan koreksi bila lupa absen atau ada gangguan alat, maksimal ${s['rules.backdateDays']} hari ke belakang.` : 'Pengajuan baru dari pegawai di unit Anda akan muncul di sini.'} actions={view === 'saya' && can(actor, 'correction.request') ? [{ href: '/absensi/koreksi/baru', label: 'Ajukan koreksi', primary: true }] : undefined} />}</TableCell></TableRow>}
               {data.rows.map((c) => (
-                <TableRow key={c.id}>
-                  {view === 'tinjau' && <TableCell className="stack-head pl-4 lg:pl-6"><span className="font-medium">{c.employee.fullName}</span><span className="block text-xs text-muted-foreground">{c.employee.unit?.name ?? ''}</span></TableCell>}
+                <TableRow key={c.id} className="relative">
+                  {bulk && (c.status === 'PENDING' ? <BulkRowCell id={c.id} name={`${c.employee.fullName}, ${fmtTglPendek(fromDbDate(c.workDate))}`} /> : <TableCell className="w-10 pl-4 lg:pl-6 max-md:hidden" />)}
+                  {view === 'tinjau' && <TableCell className="stack-head pl-2 lg:pl-2"><span className="font-medium">{c.employee.fullName}</span><span className="block text-xs text-muted-foreground">{c.employee.unit?.name ?? ''}</span></TableCell>}
                   <TableCell data-label="Tanggal" className={view === 'tinjau' ? '' : 'stack-head pl-4 lg:pl-6'}><Link className="font-medium text-primary hover:underline" href={`/absensi/koreksi/${c.id}`}>{fmtTglPendek(fromDbDate(c.workDate))}</Link></TableCell>
                   <TableCell data-label="Jenis" className="whitespace-normal">{KIND_LABEL[c.kind] ?? c.kind}</TableCell>
                   <TableCell data-label="Usulan" className="tabular">{[c.proposedCheckIn && `masuk ${c.proposedCheckIn}`, c.proposedCheckOut && `pulang ${c.proposedCheckOut}`, c.proposedStatus].filter(Boolean).join(', ') || '-'}</TableCell>
@@ -97,7 +105,9 @@ export default async function CorrectionsPage({ searchParams }: { searchParams: 
             </TableBody>
           </Table>
           <Pager total={data.total} page={data.page} pageSize={data.pageSize} params={params} />
+          {bulk && <DecisionBulkBar url="/api/v1/corrections/bulk" noun="koreksi" approveNote="Tiap koreksi disetujui dan rekap absensinya dihitung ulang. Yang belum punya jam memakai isi bawaan sesuai jenisnya (jam jadwal atau dispensasi); jenis Lainnya dilewati karena perlu diisi manual." />}
         </div>
+        </BulkSelect>
       </PageBody>
     </>
   );

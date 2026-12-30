@@ -257,6 +257,35 @@ export async function decideLeave(actor: Actor, requestId: string, raw: unknown)
   }
 }
 
+export const bulkLeaveDecisionInput = z.object({
+  ids: z.array(z.string().uuid()).min(1, 'Pilih minimal satu pengajuan').max(100, 'Maksimal 100 pengajuan sekali proses'),
+  approve: z.boolean(),
+  note: z.string().trim().max(1000).optional().nullable(),
+});
+
+/**
+ * Setujui atau tolak banyak pengajuan cuti/izin sekaligus pada tahap yang sedang menunggu Anda. Tiap pengajuan
+ * diputuskan seperti keputusan satuan; yang bukan giliran Anda atau sudah diputuskan dilewati beserta alasannya.
+ */
+export async function bulkDecideLeave(actor: Actor, raw: unknown) {
+  const v = bulkLeaveDecisionInput.parse(raw);
+  if (!v.approve && !v.note) throw unprocessable('Tuliskan alasan penolakan.', { note: 'Wajib diisi saat menolak' });
+  const ids = [...new Set(v.ids)];
+  const rows = await prisma.leaveRequest.findMany({ where: { id: { in: ids } }, select: { id: true, employee: { select: { fullName: true } }, leaveType: { select: { name: true } } } });
+  const label = new Map(rows.map((r) => [r.id, `${r.employee.fullName}, ${r.leaveType.name}`]));
+  const out: { done: number; skipped: { name: string; reason: string }[] } = { done: 0, skipped: [] };
+  for (const id of ids) {
+    try {
+      await decideLeave(actor, id, { approve: v.approve, note: v.note ?? null });
+      out.done += 1;
+    } catch (err) {
+      out.skipped.push({ name: label.get(id) ?? 'Pengajuan', reason: (err as Error).message });
+    }
+  }
+  await audit(actor, { action: v.approve ? 'leave.bulk_approve' : 'leave.bulk_reject', entityType: 'LeaveRequest', meta: { requested: ids.length, done: out.done, skipped: out.skipped.length } });
+  return out;
+}
+
 export async function cancelLeave(actor: Actor, requestId: string, reason: string) {
   const req = await prisma.leaveRequest.findUnique({ where: { id: requestId }, include: { leaveType: true } });
   if (!req) throw notFound('Pengajuan tidak ditemukan.');
