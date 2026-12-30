@@ -48,6 +48,7 @@ export const listQuery = z.object({
   unitId: z.string().uuid().optional().or(z.literal('')).transform((v) => v || undefined),
   status: z.enum(['aktif', 'nonaktif', 'semua']).optional().default('aktif'),
   employmentStatus: z.string().max(50).optional().or(z.literal('')).transform((v) => v || undefined),
+  position: z.string().trim().max(150).optional().or(z.literal('')).transform((v) => v || undefined),
   face: z.enum(['terdaftar', 'belum', 'menunggu']).optional().or(z.literal('')).transform((v) => v || undefined),
   sort: z.enum(['nama', 'nip', 'jabatan', 'unit', 'status', 'terbaru']).catch('nama').default('nama'),
   dir: z.enum(['asc', 'desc']).catch('asc').default('asc'),
@@ -63,6 +64,7 @@ export function employeeWhere(actor: Actor, q: Partial<ListQuery>, perm: 'employ
   if (q.status === 'nonaktif') and.push({ isActive: false });
   if (q.unitId) and.push({ unitId: q.unitId });
   if (q.employmentStatus) and.push({ employmentStatus: q.employmentStatus });
+  if (q.position) and.push({ position: { equals: q.position, mode: 'insensitive' } });
   if (q.face === 'terdaftar') and.push({ biometrics: { some: { status: 'ACTIVE' } } });
   if (q.face === 'menunggu') and.push({ biometrics: { some: { status: 'PENDING_VERIFICATION' } } });
   if (q.face === 'belum') and.push({ biometrics: { none: { status: { in: ['ACTIVE', 'PENDING_VERIFICATION'] } } } });
@@ -301,6 +303,15 @@ export async function supervisorOptions(actor: Actor) {
     orderBy: { fullName: 'asc' },
     take: 1000,
   });
+}
+
+/** Jabatan yang ada pada pegawai dalam cakupan Anda, untuk pilihan filter. */
+export async function positionOptions(actor: Actor) {
+  const rows = await prisma.employee.findMany({
+    where: { AND: [{ deletedAt: null, position: { not: null } }, employeeScopeWhere(actor, 'employee.read')] },
+    distinct: ['position'], select: { position: true }, orderBy: { position: 'asc' }, take: 500,
+  });
+  return rows.map((r) => r.position!).filter(Boolean);
 }
 
 /** Nilai status kepegawaian yang sudah dipakai (untuk saran isian). */
