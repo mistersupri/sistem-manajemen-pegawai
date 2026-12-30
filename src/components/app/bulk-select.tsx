@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils';
 
 interface Ctx { selected: Set<string>; pageIds: string[]; toggle: (id: string, on: boolean) => void; toggleAll: (on: boolean) => void; clear: () => void }
 const BulkContext = createContext<Ctx | null>(null);
-const useBulk = () => {
+export const useBulk = () => {
   const c = useContext(BulkContext);
   if (!c) throw new Error('Komponen pilihan massal harus di dalam BulkSelect');
   return c;

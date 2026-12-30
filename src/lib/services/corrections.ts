@@ -188,6 +188,36 @@ export async function reviewCorrection(actor: Actor, id: string, raw: unknown) {
   });
 }
 
+export const bulkDecisionInput = z.object({
+  ids: z.array(z.string().uuid()).min(1, 'Pilih minimal satu pengajuan').max(100, 'Maksimal 100 pengajuan sekali proses'),
+  approve: z.boolean(),
+  note: z.string().trim().max(1000).optional().nullable(),
+});
+
+/**
+ * Setujui atau tolak banyak pengajuan koreksi sekaligus. Tiap pengajuan diproses sendiri seperti peninjauan satuan
+ * (isi bawaan sesuai jenis bila belum ada jam); yang gagal dilewati beserta alasannya, sisanya tetap diproses.
+ */
+export async function bulkReviewCorrections(actor: Actor, raw: unknown) {
+  if (!can(actor, 'correction.review')) throw forbidden();
+  const v = bulkDecisionInput.parse(raw);
+  if (!v.approve && !v.note) throw unprocessable('Tuliskan alasan penolakan.', { note: 'Wajib diisi saat menolak' });
+  const ids = [...new Set(v.ids)];
+  const rows = await prisma.attendanceCorrection.findMany({ where: { id: { in: ids } }, select: { id: true, workDate: true, employee: { select: { fullName: true } } } });
+  const label = new Map(rows.map((r) => [r.id, `${r.employee.fullName}, ${fmtTglPendek(fromDbDate(r.workDate))}`]));
+  const out: { done: number; skipped: { name: string; reason: string }[] } = { done: 0, skipped: [] };
+  for (const id of ids) {
+    try {
+      await reviewCorrection(actor, id, { approve: v.approve, note: v.note ?? null });
+      out.done += 1;
+    } catch (err) {
+      out.skipped.push({ name: label.get(id) ?? 'Pengajuan', reason: (err as Error).message });
+    }
+  }
+  await audit(actor, { action: v.approve ? 'correction.bulk_approve' : 'correction.bulk_reject', entityType: 'AttendanceCorrection', meta: { requested: ids.length, done: out.done, skipped: out.skipped.length } });
+  return out;
+}
+
 export async function cancelCorrection(actor: Actor, id: string) {
   const c = await prisma.attendanceCorrection.findUnique({ where: { id } });
   if (!c || c.requestedById !== actor.userId) throw notFound('Pengajuan tidak ditemukan.');
