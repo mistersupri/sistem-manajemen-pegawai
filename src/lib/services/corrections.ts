@@ -9,6 +9,7 @@ import { conflict, forbidden, notFound, unprocessable } from '../errors';
 import { getSettings } from '../settings';
 import { addDays, fmtJam, fmtTglPendek, fromDbDate, isValidDate, isValidTime, toDbDate, todayIn } from '../time';
 import { rebuildRecord } from '../attendance/record';
+import { dayPlan } from '../attendance/plan';
 import { notifyEmployee, notifyPermission, notifyUsers } from './notifications';
 
 export const KIND_LABEL: Record<string, string> = {
@@ -27,8 +28,6 @@ const time = z.string().optional().nullable().transform((v) => v || null).refine
 export const requestInput = z.object({
   workDate: z.string().refine(isValidDate, 'Tanggal tidak valid'),
   kind: z.enum(['LUPA_MASUK', 'LUPA_PULANG', 'LUPA_KEDUANYA', 'TERLAMBAT', 'PULANG_CEPAT', 'GANGGUAN_ALAT', 'LAINNYA']),
-  proposedCheckIn: time,
-  proposedCheckOut: time,
   reason: z.string().trim().min(10, 'Jelaskan alasan minimal 10 karakter').max(1000),
 });
 
@@ -51,6 +50,32 @@ export const reviewInput = z.object({
   dispensation: z.boolean().optional(),
 });
 
+type Fix = { checkIn: string | null; checkOut: string | null; dispensation: boolean };
+
+/**
+ * Isi koreksi bila pegawai hanya memilih jenisnya: lupa absen memakai jam jadwal, alasan sah terlambat atau pulang awal
+ * memakai dispensasi. Jenis "Lainnya" tidak punya isi bawaan, jadi peninjau mengisinya sendiri.
+ */
+export function defaultFix(kind: string, schedule: { checkIn: string; checkOut: string } | null): Fix | null {
+  const hasSchedule = !!schedule;
+  switch (kind) {
+    case 'LUPA_MASUK': return hasSchedule ? { checkIn: schedule.checkIn, checkOut: null, dispensation: false } : null;
+    case 'LUPA_PULANG': return hasSchedule ? { checkIn: null, checkOut: schedule.checkOut, dispensation: false } : null;
+    case 'LUPA_KEDUANYA':
+    case 'GANGGUAN_ALAT': return hasSchedule ? { checkIn: schedule.checkIn, checkOut: schedule.checkOut, dispensation: false } : null;
+    case 'TERLAMBAT':
+    case 'PULANG_CEPAT': return { checkIn: null, checkOut: null, dispensation: true };
+    default: return null;
+  }
+}
+
+/** Kalimat penjelasan isi bawaan untuk form peninjau. */
+export function describeFix(f: Fix | null) {
+  if (!f) return null;
+  const parts = [f.checkIn && `jam masuk ${f.checkIn}`, f.checkOut && `jam pulang ${f.checkOut}`, f.dispensation && 'dispensasi keterlambatan dan pulang awal'].filter(Boolean);
+  return parts.join(', ');
+}
+
 async function snapshot(employeeId: string, workDate: string, tz: string) {
   const rec = await prisma.attendanceRecord.findUnique({ where: { employeeId_workDate: { employeeId, workDate: toDbDate(workDate) } } });
   return rec
@@ -70,12 +95,6 @@ async function checkWindow(workDate: string) {
 export async function requestCorrection(actor: Actor, raw: unknown, attachmentPath: string | null) {
   if (!can(actor, 'correction.request') || !actor.employeeId) throw forbidden();
   const v = requestInput.parse(raw);
-  const needIn = ['LUPA_MASUK', 'LUPA_KEDUANYA'].includes(v.kind);
-  const needOut = ['LUPA_PULANG', 'LUPA_KEDUANYA'].includes(v.kind);
-  const fields: Record<string, string> = {};
-  if (needIn && !v.proposedCheckIn) fields.proposedCheckIn = 'Isi jam masuk sebenarnya';
-  if (needOut && !v.proposedCheckOut) fields.proposedCheckOut = 'Isi jam pulang sebenarnya';
-  if (Object.keys(fields).length) throw unprocessable('Lengkapi jam yang diajukan.', fields);
   const s = await checkWindow(v.workDate);
   const emp = await prisma.employee.findUniqueOrThrow({ where: { id: actor.employeeId } });
   const dup = await prisma.attendanceCorrection.findFirst({ where: { employeeId: emp.id, workDate: toDbDate(v.workDate), status: 'PENDING' } });
@@ -84,7 +103,7 @@ export async function requestCorrection(actor: Actor, raw: unknown, attachmentPa
   const c = await prisma.attendanceCorrection.create({
     data: {
       employeeId: emp.id, attendanceRecordId: original?.recordId ?? null, workDate: toDbDate(v.workDate), kind: v.kind,
-      originalValues: original ?? undefined, proposedCheckIn: v.proposedCheckIn, proposedCheckOut: v.proposedCheckOut,
+      originalValues: original ?? undefined,
       reason: v.reason, attachmentPath, requestedById: actor.userId,
     },
   });
@@ -140,6 +159,19 @@ export async function reviewCorrection(actor: Actor, id: string, raw: unknown) {
     if (v.proposedCheckOut !== undefined && v.proposedCheckOut !== null) update.proposedCheckOut = v.proposedCheckOut;
     if (v.proposedStatus) update.proposedStatus = v.proposedStatus;
     if (v.dispensation !== undefined) update.dispensation = v.dispensation;
+    // Pegawai tidak mengisi jam. Bila peninjau juga tidak mengisi apa pun, pakai isi bawaan sesuai jenis koreksi.
+    const inEff = (update.proposedCheckIn as string | null | undefined) ?? c.proposedCheckIn;
+    const outEff = (update.proposedCheckOut as string | null | undefined) ?? c.proposedCheckOut;
+    const statusEff = (update.proposedStatus as string | null | undefined) ?? c.proposedStatus;
+    const dispEff = (update.dispensation as boolean | undefined) ?? c.dispensation;
+    if (!inEff && !outEff && !statusEff && !dispEff) {
+      const plan = await dayPlan(c.employeeId, workDate);
+      const fix = defaultFix(c.kind, plan.schedule ? { checkIn: plan.schedule.checkIn, checkOut: plan.schedule.checkOut } : null);
+      if (!fix) throw unprocessable('Isi jam masuk, jam pulang, atau status agar koreksi bisa disetujui. Hari ini tidak punya isi bawaan.', { proposedCheckIn: 'Isi jam atau pilih status' });
+      if (fix.checkIn) update.proposedCheckIn = fix.checkIn;
+      if (fix.checkOut) update.proposedCheckOut = fix.checkOut;
+      if (fix.dispensation) update.dispensation = true;
+    }
   }
   // Bersyarat agar dua peninjau yang memutus bersamaan tidak sama-sama berhasil.
   const done = await prisma.attendanceCorrection.updateMany({ where: { id, status: 'PENDING' }, data: update });

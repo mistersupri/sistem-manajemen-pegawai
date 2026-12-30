@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { Eye, EyeOff, RefreshCw } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,6 +12,7 @@ import { api, ApiError } from '@/components/app/api-client';
 export function LoginForm({ initialError, initialStep, next = '/dashboard', initialCaptcha }: { initialError: string | null; initialStep: 'password' | 'mfa'; next?: string; initialCaptcha: { token: string; image: string } | null }) {
   const router = useRouter();
   const [step, setStep] = useState<'password' | 'mfa'>(initialStep);
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(initialError);
   const [fields, setFields] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
@@ -69,7 +70,12 @@ export function LoginForm({ initialError, initialStep, next = '/dashboard', init
                 <Input {...fieldProps('username', fields.username)} autoComplete="username" required autoFocus className="h-10" />
               </Field>
               <Field id="password" label="Password" error={fields.password}>
-                <Input {...fieldProps('password', fields.password)} type="password" autoComplete="current-password" required className="h-10" />
+                <div className="relative">
+                  <Input {...fieldProps('password', fields.password)} type={showPassword ? 'text' : 'password'} autoComplete="current-password" required className="h-10 pr-11" />
+                  <Button type="button" variant="ghost" size="icon" className="absolute top-0 right-0 size-10 text-muted-foreground" aria-pressed={showPassword} aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'} onClick={() => setShowPassword((v) => !v)}>
+                    {showPassword ? <EyeOff /> : <Eye />}
+                  </Button>
+                </div>
               </Field>
               {captcha && (
                 <Field id="captchaAnswer" label="Kode keamanan" error={fields.captcha} hint="Ketik 5 huruf atau angka pada gambar.">

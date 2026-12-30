@@ -341,7 +341,6 @@ export async function calendarRecap(actor: Actor, raw: unknown, perm: 'attendanc
   const today = todayIn(tz);
   const from = `${q.month}-01`;
   const to = addDays(`${addDays(from, 32).slice(0, 7)}-01`, -1);
-  const dates = dateRange(from, to);
   const where = { AND: [employeeFilter(actor, { unitId: q.unitId, q: q.q }, perm), { OR: [{ isActive: true }, { activeEffectiveDate: { gte: toDbDate(from) } }] }] };
   const [total, employees] = await Promise.all([
     prisma.employee.count({ where }),
@@ -350,6 +349,15 @@ export async function calendarRecap(actor: Actor, raw: unknown, perm: 'attendanc
       orderBy: { fullName: 'asc' }, skip: (q.page - 1) * q.pageSize, take: q.pageSize,
     }),
   ]);
+  const { columns, rows } = await calendarRows(employees, from, to, today, tz);
+  return { month: q.month, from, to, today, tz, columns, rows, total, page: q.page, pageSize: q.pageSize };
+}
+
+type CalendarEmployee = { id: string; fullName: string; employeeNumber: string | null; unit: { name: string } | null };
+
+/** Sel kalender per pegawai per tanggal, dipakai kalender semua pegawai dan kalender pegawai sendiri. */
+async function calendarRows(employees: CalendarEmployee[], from: string, to: string, today: string, tz: string) {
+  const dates = dateRange(from, to);
   const ids = employees.map((e) => e.id);
   const range = { gte: toDbDate(from), lte: toDbDate(to) };
   const [records, corrections, holidays, ctx] = await Promise.all([
@@ -386,5 +394,19 @@ export async function calendarRecap(actor: Actor, raw: unknown, perm: 'attendanc
       };
     }),
   }));
-  return { month: q.month, from, to, today, tz, columns, rows, total, page: q.page, pageSize: q.pageSize };
+  return { columns, rows };
+}
+
+/** Kalender satu bulan untuk pegawai yang login, tanpa izin laporan. */
+export async function myCalendar(actor: Actor, month: string) {
+  assertCan(actor, 'attendance.self');
+  if (!actor.employeeId) throw unprocessable('Akun ini tidak terhubung dengan data pegawai.');
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw unprocessable('Bulan tidak valid.');
+  const tz = (await getSettings())['org.timezone'];
+  const today = todayIn(tz);
+  const from = `${month}-01`;
+  const to = addDays(`${addDays(from, 32).slice(0, 7)}-01`, -1);
+  const emp = await prisma.employee.findUniqueOrThrow({ where: { id: actor.employeeId }, select: { id: true, fullName: true, employeeNumber: true, unit: { select: { name: true } } } });
+  const { columns, rows } = await calendarRows([emp], from, to, today, tz);
+  return { month, from, to, today, tz, columns, cells: rows[0].cells };
 }

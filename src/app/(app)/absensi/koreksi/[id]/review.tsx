@@ -12,7 +12,7 @@ import { Field, fieldProps } from '@/components/app/field';
 import { confirmDialog } from '@/components/app/confirm-dialog';
 import { api, useAction } from '@/components/app/api-client';
 
-export function ReviewForm({ id, proposed }: { id: string; proposed: { checkIn: string | null; checkOut: string | null } }) {
+export function ReviewForm({ id, proposed, fallback }: { id: string; proposed: { checkIn: string | null; checkOut: string | null }; fallback: string | null }) {
   const { pending, fields, run } = useAction();
   const [disp, setDisp] = useState(false);
   async function decide(form: HTMLFormElement, approve: boolean) {
@@ -27,6 +27,7 @@ export function ReviewForm({ id, proposed }: { id: string; proposed: { checkIn: 
       <CardHeader><CardTitle>Keputusan</CardTitle><CardDescription>Bila disetujui, rekap tanggal tersebut disusun ulang dengan nilai di bawah. Anda bisa menyesuaikan usulan.</CardDescription></CardHeader>
       <CardContent>
         <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); decide(e.currentTarget, true); }}>
+          {fallback && !proposed.checkIn && !proposed.checkOut && <p className="rounded-lg bg-muted px-3 py-2 text-sm">Pegawai tidak mengisi jam. Bila jam dan status di bawah dikosongkan, koreksi disetujui dengan {fallback}.</p>}
           <div className="grid grid-cols-2 gap-3">
             <Field id="proposedCheckIn" label="Jam masuk" error={fields.proposedCheckIn}><Input {...fieldProps('proposedCheckIn', fields.proposedCheckIn)} type="time" defaultValue={proposed.checkIn ?? ''} /></Field>
             <Field id="proposedCheckOut" label="Jam pulang" error={fields.proposedCheckOut}><Input {...fieldProps('proposedCheckOut', fields.proposedCheckOut)} type="time" defaultValue={proposed.checkOut ?? ''} /></Field>

@@ -4,7 +4,8 @@ import { PageBody, PageHeader } from '@/components/app/page-header';
 import { StatusBadge } from '@/components/app/status-badge';
 import { ConfirmButton } from '@/components/app/confirm-button';
 import { requirePage } from '@/lib/guard';
-import { getCorrection, KIND_LABEL } from '@/lib/services/corrections';
+import { defaultFix, describeFix, getCorrection, KIND_LABEL } from '@/lib/services/corrections';
+import { dayPlan } from '@/lib/attendance/plan';
 import { getSettings } from '@/lib/settings';
 import { STATUS_LABEL } from '@/lib/attendance/engine';
 import { fmtTanggal, fmtWaktu, fromDbDate } from '@/lib/time';
@@ -19,6 +20,7 @@ export default async function CorrectionDetail({ params }: { params: Promise<{ i
   const c = await getCorrection(actor, (await params).id);
   const tz = (await getSettings())['org.timezone'];
   const date = fromDbDate(c.workDate);
+  const plan = c.canReview ? await dayPlan(c.employeeId, date) : null;
   const orig = c.originalValues as Vals;
   const applied = c.appliedValues as Vals;
   const fmt = (v: Vals) => (v ? `masuk ${v.checkIn ?? '-'}, pulang ${v.checkOut ?? '-'}, ${STATUS_LABEL[v.status ?? ''] ?? v.status ?? ''}${v.lateMinutes ? `, terlambat ${v.lateMinutes} mnt` : ''}` : 'Belum ada catatan');
@@ -47,7 +49,7 @@ export default async function CorrectionDetail({ params }: { params: Promise<{ i
             </dl>
           </CardContent>
         </Card>
-        {c.canReview && <ReviewForm id={c.id} proposed={{ checkIn: c.proposedCheckIn, checkOut: c.proposedCheckOut }} />}
+        {c.canReview && plan && <ReviewForm id={c.id} proposed={{ checkIn: c.proposedCheckIn, checkOut: c.proposedCheckOut }} fallback={describeFix(defaultFix(c.kind, plan.schedule ? { checkIn: plan.schedule.checkIn, checkOut: plan.schedule.checkOut } : null))} />}
       </PageBody>
     </>
   );
