@@ -13,7 +13,7 @@ import { KeepParams, Pager, SortableHead, TableToolbar } from '@/components/app/
 import { StatusBadge } from '@/components/app/status-badge';
 import { requirePage } from '@/lib/guard';
 import { can, scopeOf } from '@/lib/auth/actor';
-import { listEmployees } from '@/lib/services/employees';
+import { listEmployees, positionOptions } from '@/lib/services/employees';
 import { listRoles } from '@/lib/services/users';
 import { BulkBar, BulkHeadCell, BulkRowCell, BulkSelect } from '@/components/app/bulk-select';
 import { unitOptions } from '@/lib/services/units';
@@ -25,21 +25,22 @@ export const metadata = { title: 'Data Pegawai' };
 export default async function EmployeesPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const actor = await requirePage(['employee.read']);
   const sp = await searchParams;
-  const filters = { q: sp.q, unitId: sp.unitId, status: sp.status, face: sp.face, employmentStatus: sp.employmentStatus };
+  const filters = { q: sp.q, unitId: sp.unitId, status: sp.status, face: sp.face, employmentStatus: sp.employmentStatus, position: sp.position };
   const canAccounts = can(actor, 'user.manage');
   const canDelete = can(actor, 'employee.delete');
   const canEdit = can(actor, 'employee.write');
   const bulk = canAccounts || canDelete || canEdit;
-  const [data, units, roles, assignUnits] = await Promise.all([
+  const [data, units, positions, roles, assignUnits] = await Promise.all([
     listEmployees(actor, { ...Object.fromEntries(Object.entries(filters).filter(([, v]) => v)), sort: sp.sort, dir: sp.dir, page: sp.page, per: sp.per }),
     unitOptions(actor, 'employee.read'),
+    positionOptions(actor),
     canAccounts ? listRoles() : Promise.resolve([]),
     canAccounts ? unitOptions(actor, 'user.manage') : Promise.resolve([]),
   ]);
   const params = { ...filters, sort: sp.sort, dir: sp.dir, per: sp.per };
   const sortProps = { sort: data.sort, dir: data.dir, params };
   const pending = sp.face === 'menunggu' ? await pendingVerifications(actor) : [];
-  const filtered = !!(sp.q || sp.unitId || (sp.status && sp.status !== 'aktif') || sp.face || sp.employmentStatus);
+  const filtered = !!(sp.q || sp.unitId || (sp.status && sp.status !== 'aktif') || sp.face || sp.employmentStatus || sp.position);
   const exportQs = new URLSearchParams(Object.fromEntries(Object.entries({ ...filters, sort: sp.sort }).filter(([, v]) => v)) as Record<string, string>).toString();
   return (
     <>
@@ -65,13 +66,16 @@ export default async function EmployeesPage({ searchParams }: { searchParams: Pr
       />
       <PageBody className="grid gap-4">
         <CollapsibleFilters active={Object.entries(sp).filter(([k, v]) => v && !['page', 'sort', 'lihat', 'kategori', 'status', 'tab'].includes(k)).length}>
-        <form method="get" className="grid gap-3 rounded-xl border bg-card p-4 md:grid-cols-[2fr_1.4fr_1fr_1fr_auto] md:items-end" aria-label="Cari dan filter pegawai">
+        <form method="get" className="grid gap-3 rounded-xl border bg-card p-4 md:grid-cols-[2fr_1.4fr_1.4fr_1fr_1fr_auto] md:items-end" aria-label="Cari dan filter pegawai">
           <div className="grid gap-2">
             <Label htmlFor="q">Cari</Label>
             <div className="relative"><Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden /><Input id="q" name="q" type="search" defaultValue={sp.q} placeholder="Nama, NIP, jabatan, atau ID mesin" className="pl-9" /></div>
           </div>
           <div className="grid gap-2"><Label htmlFor="unitId">Unit kerja</Label>
             <NativeSelect id="unitId" name="unitId" defaultValue={sp.unitId ?? ''}><NativeSelectOption value="">Semua unit</NativeSelectOption>{units.map((u) => <NativeSelectOption key={u.id} value={u.id}>{u.name}</NativeSelectOption>)}</NativeSelect>
+          </div>
+          <div className="grid gap-2"><Label htmlFor="position">Jabatan</Label>
+            <NativeSelect id="position" name="position" defaultValue={sp.position ?? ''}><NativeSelectOption value="">Semua jabatan</NativeSelectOption>{sp.position && !positions.some((p) => p.toLowerCase() === sp.position!.toLowerCase()) && <NativeSelectOption value={sp.position}>{sp.position}</NativeSelectOption>}{positions.map((p) => <NativeSelectOption key={p} value={p}>{p}</NativeSelectOption>)}</NativeSelect>
           </div>
           <div className="grid gap-2"><Label htmlFor="status">Status</Label>
             <NativeSelect id="status" name="status" defaultValue={sp.status ?? 'aktif'}><NativeSelectOption value="aktif">Aktif</NativeSelectOption><NativeSelectOption value="nonaktif">Nonaktif</NativeSelectOption><NativeSelectOption value="semua">Semua</NativeSelectOption></NativeSelect>
